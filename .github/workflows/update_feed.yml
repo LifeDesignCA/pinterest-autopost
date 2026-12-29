@@ -1,35 +1,38 @@
-name: Update Pinterest RSS Feed
+name: Update Pinterest KDP Books RSS Feed
 
 on:
   push:
     paths:
-      - 'pinterest_final_corrigé_complet.csv' # Se lance si tu changes le CSV
+      - 'books_pins_catalog.csv'
+      - 'generate_rss.py'
+      - 'pins/**'
   schedule:
-    - cron: '0 0 * * *' # Se lance aussi tous les jours à minuit
-  workflow_dispatch: # Permet de le lancer manuellement
+    # Exécution automatique chaque jour à 12:00 UTC (7h00 heure de Montréal)
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.12'
 
-      - name: Install dependencies
-        run: pip install pandas
-
-      - name: Generate RSS
+      - name: Generate Daily KDP Pinterest RSS Feed
         run: python generate_rss.py
 
-      - name: Deploy to GitHub Pages
+      - name: Commit & Deploy Updated feed.xml to GitHub Pages
         run: |
-          git config --global user.name "GitHub Action"
-          git config --global user.email "action@github.com"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add feed.xml
-          git commit -m "Update RSS feed" || exit 0
+          git diff --quiet --staged || git commit -m "chore(pinterest): daily KDP books RSS feed update"
           git push

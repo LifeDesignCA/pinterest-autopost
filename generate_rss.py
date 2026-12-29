@@ -1,52 +1,86 @@
-import pandas as pd
-from datetime import datetime
-import html
-import urllib.parse
-import re
-
-def clean_text_strict(text):
-    if pd.isna(text): return ""
-    # 1. Supprime les caractères spéciaux et emojis (garde lettres, chiffres et ponctuation simple)
-    text = re.sub(r'[^\x00-\x7F]+', ' ', str(text))
-    # 2. Nettoyage HTML pour le XML
-    return html.escape(text.strip())
-
-def get_safe_image_url(row):
-    url = str(row['Media URL']).strip()
-    # Si l'image est manquante ou invalide
-    if not url or url == "" or "nan" in url.lower() or "manquante" in url.lower():
-        # Recherche Unsplash : on ajoute "-person" et "nature" pour éviter les humains
-        topic = f"{row['Title']} garden vegetable plant no people"
-        query = urllib.parse.quote(topic)
-        # On utilise un ID de collection nature pour plus de sécurité
-        return f"https://images.unsplash.com/photo-1523348837708-15d4a09cfac2?auto=format&fit=crop&q=80&w=800&sig={urllib.parse.quote(str(row['Title']))}"
-    return url
-
-# Charger ton CSV
-df = pd.read_csv('pinterest_final_corrigé_complet.csv')
-
-rss = f"""<?xml version="1.0" encoding="UTF-8" ?>
-<rss version="2.0">
-<channel>
-  <title>GreenTomorrow Feed</title>
-  <link>https://greentomorrow2026.blogspot.com</link>
-  <lastBuildDate>{datetime.now().strftime("%a, %d %b %Y %H:%M:%S GMT")}</lastBuildDate>
+# -*- coding: utf-8 -*-
+"""
+Générateur quotidien de flux RSS 2.0 officiel pour Pinterest Auto-Publish (Livres Amazon KDP).
+- Lit `books_pins_catalog.csv` (100 % livres KDP en ligne — zéro ancien produit Etsy !)
+- Préserve les accents français UTF-8 propres
+- Publie chaque jour 2 nouvelles épingles en rotation (fenêtre glissante des 14 derniers jours)
+  avec `guid` et `pubDate` uniques par jour pour que Pinterest ingère automatiquement 2 épingles/jour !
 """
 
-for _, row in df.iterrows():
-    img_url = get_safe_image_url(row)
-    
-    rss += f"""
-  <item>
-    <title>{clean_text_strict(row['Title'])}</title>
-    <link>{clean_text_strict(row['Link'])}</link>
-    <description>{clean_text_strict(row['Description'])}</description>
-    <enclosure url="{clean_text_strict(img_url)}" type="image/jpeg" />
-    <category>{clean_text_strict(row['Pinterest board'])}</category>
-    <guid isPermaLink="false">{clean_text_strict(row['Link'])}-{datetime.now().day}</guid>
-  </item>"""
+import csv
+import html
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-rss += "</channel></rss>"
+BASE_DIR = Path(__file__).resolve().parent
+CATALOG_PATH = BASE_DIR / "books_pins_catalog.csv"
+FEED_PATH = BASE_DIR / "feed.xml"
+SITE_URL = "https://lifedesignca.github.io/pinterest-autopost/"
+PINS_PER_DAY = 2
+WINDOW_DAYS = 10  # Garde les 20 items les plus récents dans le flux RSS
 
-with open('feed.xml', 'w', encoding='utf-8') as f:
-    f.write(rss)
+
+def xml_escape(text: str) -> str:
+    return html.escape((text or "").strip(), quote=True)
+
+
+def main():
+    with open(CATALOG_PATH, "r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    if not rows:
+        raise RuntimeError("books_pins_catalog.csv is empty!")
+
+    now_utc = datetime.now(timezone.utc)
+    today = now_utc.date()
+    epoch = datetime(2026, 12, 29, tzinfo=timezone.utc).date()
+
+    items_xml = []
+    # Génère les items du jour + les jours récents (du plus récent au plus ancien)
+    for offset in range(WINDOW_DAYS):
+        day_date = today - timedelta(days=offset)
+        day_idx = max(0, (day_date - epoch).days)
+        for slot in range(PINS_PER_DAY):
+            row = rows[(day_idx * PINS_PER_DAY + slot) % len(rows)]
+            pub_dt = datetime(
+                day_date.year, day_date.month, day_date.day,
+                13 + slot * 4, 0, 0, tzinfo=timezone.utc
+            )
+            pub_str = pub_dt.strftime("%a, %d %b %Y %H:%M:%S GMT")
+            guid = f"kdp-{row['ID']}-{day_date.isoformat()}-s{slot + 1}"
+            img_url = xml_escape(row["Media URL"])
+            title = xml_escape(row["Title"][:100])
+            link = xml_escape(row["Link"])
+            desc = xml_escape(row["Description"][:500])
+            board = xml_escape(row["Pinterest board"])
+
+            items_xml.append(f"""  <item>
+    <title>{title}</title>
+    <link>{link}</link>
+    <description>{desc}</description>
+    <pubDate>{pub_str}</pubDate>
+    <guid isPermaLink="false">{guid}</guid>
+    <category>{board}</category>
+    <enclosure url="{img_url}" type="image/jpeg" length="340000" />
+    <media:content url="{img_url}" medium="image" type="image/jpeg" width="1000" height="1500" />
+  </item>""")
+
+    rss = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+<channel>
+  <title>Éditions Lumière et Sérénité — Livres Ramadan Enfants &amp; Guides Pratiques</title>
+  <link>{SITE_URL}</link>
+  <description>Promotions quotidiennes automatiques des livres Amazon KDP (Ramadan 2027 Enfants &amp; Guides Pratiques).</description>
+  <language>fr</language>
+  <lastBuildDate>{now_utc.strftime("%a, %d %b %Y %H:%M:%S GMT")}</lastBuildDate>
+{chr(10).join(items_xml)}
+</channel>
+</rss>
+"""
+
+    FEED_PATH.write_text(rss, encoding="utf-8")
+    print(f"RSS feed updated cleanly: {len(items_xml)} items (today={today.isoformat()}, 2 fresh pins/day)")
+
+
+if __name__ == "__main__":
+    main()
